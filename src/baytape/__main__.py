@@ -1,6 +1,7 @@
 import argparse
 import json
 import sqlite3
+import sys
 from pathlib import Path
 
 from .audio.service import verify_export
@@ -10,6 +11,13 @@ from .transport.service import bench, demo, replay, serve
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding='utf-8')
+            except (ValueError, OSError):
+                pass
     parser = argparse.ArgumentParser(description='Station audio evidence desk')
     parser.add_argument('--db', default='baytape.sqlite')
     commands = parser.add_subparsers(dest='action', required=True)

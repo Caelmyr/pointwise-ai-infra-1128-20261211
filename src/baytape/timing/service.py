@@ -1,13 +1,38 @@
 from .contracts import ClockReport
-from .estimate import estimate, marker_spacing, missing_sides, observation_extent, readings, reference_margins
+from .estimate import (estimate, marker_spacing, missing_sides, observation_extent,
+                       outside_markers, readings, reference_margins, resolve, require_unique)
 
 
 def inspect(markers, current):
     observations = readings(markers)
-    details = ClockReport(current, observations, missing_sides(current, observations))
-    return dict(details.describe(), station_spacing=marker_spacing(markers),
-                extent=observation_extent(markers), margins=reference_margins(current, observations),
-                translated=translate_margins(markers, current.offset))
+    solution = resolve(markers)
+    if current.offset is not None and solution.status == 'unique':
+        outside = missing_sides(current, observations)
+    else:
+        outside = outside_markers(solution, observations)
+    details = ClockReport(current, observations, outside)
+    report = dict(details.describe(), station_spacing=marker_spacing(markers),
+                  extent=observation_extent(markers), margins=reference_margins(current, observations),
+                  translated=translate_margins(markers, current.offset))
+    if markers:
+        # Additive evidence classification; the empty-marker report keeps the
+        # historical exact shape ({offset: None, marker_count: 0, ...}).
+        report['status'] = solution.status
+        report['feasible_offset'] = solution.describe()['feasible_offset']
+        report['resolution'] = solution.describe()
+    return report
+
+
+def diagnose(markers):
+    """Operator diagnosis: the legacy clock report plus explicit evidence state."""
+    marks = tuple(markers)
+    report = inspect(marks, estimate(marks))
+    solution = resolve(marks)
+    report['status'] = solution.status
+    report['clock_status'] = solution.status
+    report['feasible_offset'] = solution.describe()['feasible_offset']
+    report['resolution'] = solution.describe()
+    return report
 
 
 def clock_summary(markers):
@@ -33,7 +58,8 @@ def source_to_station(positions, offset):
     return start + offset, stop + offset
 
 
-__all__ = ['estimate', 'inspect', 'clock_summary', 'station_to_source', 'source_to_station']
+__all__ = ['estimate', 'inspect', 'diagnose', 'clock_summary', 'resolve', 'require_unique',
+           'station_to_source', 'source_to_station']
 
 
 def coverage_report(source_intervals, offset):

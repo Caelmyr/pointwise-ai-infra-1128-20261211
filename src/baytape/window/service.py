@@ -1,5 +1,20 @@
 from ..audio.service import encode
+from ..policy.availability import clip, contains, union
 from .selection import edges, empty_runs, envelope, frame_bounds, guide, request, selected_seconds
+
+
+def second_state(samples, blocked):
+    """Classify one station second for the consumer manifest.
+
+    'audio'/'silence' are genuinely captured PCM (silence is real zero amplitude
+    and must stay distinguishable from 'missing' source and 'restricted' policy
+    slots, both of which are rendered as zero frames in the full-axis WAV).
+    """
+    if blocked:
+        return 'restricted'
+    if samples is None:
+        return 'missing'
+    return 'silence' if all(value == 0 for value in samples) else 'audio'
 
 
 def assemble(strips, offset, requested, rate, restricted):
@@ -7,17 +22,52 @@ def assemble(strips, offset, requested, rate, restricted):
     lookup = dict(selected_seconds(strips, selected, offset))
     positions = list(range(*selected.bounds))
     holes = [second for second in positions if second not in lookup]
+    schedule = union(tuple(tuple(interval) for interval in restricted)) if restricted else ()
+    blocked = [second for second in positions if contains(schedule, second)]
+    blocked_set = set(blocked)
     silence = (0,) * rate
-    wav = encode((lookup.get(second, silence) for second in positions), rate)
-    return {'requested': list(selected.bounds), 'positions': positions, 'holes': holes, 'wav': wav}
+    blocks = []
+    timeline = []
+    for index, second in enumerate(positions):
+        samples = lookup.get(second)
+        state = second_state(samples, second in blocked_set)
+        if second in blocked_set or samples is None:
+            # Keep the complete requested axis and frame count, but never emit
+            # forbidden or absent sound; zero frames are the explicit slot fill.
+            blocks.append(silence)
+        else:
+            blocks.append(tuple(samples))
+        source_lower = second - offset
+        timeline.append({
+            'second': second,
+            'status': state,
+            'captured': samples is not None,
+            'allowed': second not in blocked_set,
+            'zero_amplitude': state == 'silence',
+            'wav_frames': [index * rate, (index + 1) * rate],
+            'source_frames': [source_lower * rate, (source_lower + 1) * rate],
+        })
+    wav = encode(blocks, rate)
+    return {
+        'requested': list(selected.bounds),
+        'positions': positions,
+        'holes': holes,
+        'restricted_seconds': blocked,
+        'timeline': timeline,
+        'wav': wav,
+    }
 
 
-def preview_levels(strips, offset, requested, rate):
+def preview_levels(strips, offset, requested, rate, restricted=()):
     selected = request(requested, rate)
     lookup = dict(selected_seconds(strips, selected, offset))
+    schedule = union(tuple(tuple(interval) for interval in restricted)) if restricted else ()
+    blocked = [second for second in range(*selected.bounds) if contains(schedule, second)]
     return {'requested': list(selected.bounds), 'frame_bounds': list(frame_bounds(selected, offset)),
             'levels': envelope(selected, lookup), 'guide': guide(selected, offset, lookup),
-            'gaps': empty_runs(selected.bounds, lookup), 'edges': edges(lookup, selected)}
+            'gaps': empty_runs(selected.bounds, lookup), 'edges': edges(lookup, selected),
+            'restricted_seconds': blocked,
+            'restricted_spans': [list(span) for span in clip(schedule, selected.bounds)]}
 
 
 def describe(asset):
