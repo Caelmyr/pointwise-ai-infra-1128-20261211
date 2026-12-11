@@ -1,0 +1,9 @@
+services:
+  app:
+    build: .
+    ports:
+      - "127.0.0.1:23070:8080"
+    volumes:
+      - recordings:/data
+volumes:
+  recordings:
